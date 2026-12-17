@@ -124,6 +124,37 @@ table.banner1 {
 	color: #000000;
 	font-family: "Adobe 黑体 Std R";
 }
+
+/* ===== FC search (added) ===== */
+html { scroll-padding-top: 225px;}
+#fcSearchBar {
+position: fixed; top: 155px; left: 0; right: 0; z-index: 1000;
+display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+gap: 8px; padding: 8px 10px;
+background-color: #6A006A; color: #fff;
+box-shadow: 0 2px 8px rgba(0,0,0,.35);
+font-family: Arial, Helvetica, sans-serif;
+}
+#fcSearchInput {
+flex: 1 1 260px; max-width: 520px; height: 38px;
+padding: 0 16px; border: none; border-radius: 999px;
+font-size: 16px; outline: none;
+}
+#fcSearchBar select, #fcClear {
+height: 38px; padding: 0 12px; border: none; border-radius: 999px;
+font-size: 15px; background-color: #fff; color: #333; cursor: pointer;
+}
+#fcClear { background-color: #FFD54F; font-weight: bold;}
+#fcClear:hover { background-color: #FFCA28;}
+#fcCount { font-size: 15px; white-space: nowrap;}
+#fcNoResult {
+display: none; width: 100%; text-align: center;
+padding: 6px 0 2px; font-size: 16px;
+}
+@media (max-width: 640px) {
+#fcSearchInput { flex-basis: 100%; max-width: none;}
+#fcSearchBar select { flex: 1 1 auto;}
+}
 </style>
 </head>
 
@@ -190,7 +221,25 @@ table.banner1 {
 
 
 	
-</div>	
+</div>
+<!-- ===== FC search bar (added) ===== -->
+<div id="fcSearchBar" role="search">
+<input id="fcSearchInput" type="search" autocomplete="off"
+placeholder="🔍 搜尋遊戲名… 例如：瑪利歐 / 鋼彈 / SD" aria-label="搜尋遊戲名" />
+<select id="fcPublisher" aria-label="廠商">
+<option value="">全部廠商</option>
+</select>
+<select id="fcStatus" aria-label="狀態標記">
+<option value="">全部狀態</option>
+<option value="full">有 (全)</option>
+<option value="both">(全)(裸)</option>
+<option value="none">未標記</option>
+</select>
+<button id="fcClear" type="button">✕ 清除</button>
+<span id="fcCount" aria-live="polite"></span>
+<div id="fcNoResult">搵唔到符合嘅盒帶，試吓改關鍵字或者清除篩選。</div>
+</div>
+	
 	
 	
 <div>	
@@ -5411,6 +5460,157 @@ table.banner1 {
 
 
 </table>
+
+
+<!-- ===== FC search script (added) ===== -->
+<script type="text/javascript">
+(function () {
+var input = document.getElementById('fcSearchInput');
+var pubSel = document.getElementById('fcPublisher');
+var statusSel = document.getElementById('fcStatus');
+var clearBtn = document.getElementById('fcClear');
+var countEl = document.getElementById('fcCount');
+var noResultEl = document.getElementById('fcNoResult');
+if (!input) return;
+
+function normalize(s) {
+return (s || '').normalize('NFKC').toLowerCase()
+.replace(/[\s\-_\u30fb\u00b7:：;；/／\\|｜()（）\[\]「」『』.,，。!！?？'’"“”+＋&＆~～]/g, '');
+}
+function hasMark(text, ch) {
+return new RegExp('[（(]\\s*' + ch + '\\s*[）)|｜]').test(text) ||
+new RegExp('[（(|｜]\\s*' + ch + '\\s*[）)]').test(text);
+}
+
+// publisher code(s) per section id, from the top nav (e.g. 任天堂 -> HVC)
+var codesById = {};
+var navLinks = document.querySelectorAll('.topnav a[href^="#"]');
+for (var i = 0; i < navLinks.length; i++) {
+var id = decodeURIComponent(navLinks[i].getAttribute('href').slice(1));
+(codesById[id] = codesById[id] || []).push(navLinks[i].textContent.trim());
+}
+
+// sections: table.banner1 (publisher banner) followed by table.game
+var sections = [], total = 0;
+var banners = document.querySelectorAll('table.banner1');
+for (var b = 0; b < banners.length; b++) {
+var banner = banners[b];
+var tr = banner.querySelector('tr[id]');
+var pubId = tr? tr.id: '';
+var game = banner.nextElementSibling;
+while (game &&!(game.classList && game.classList.contains('game'))) {
+if (game.classList && game.classList.contains('banner1')) { game = null; break;}
+game = game.nextElementSibling;
+}
+if (!game) continue;
+var codes = codesById[pubId] || [];
+var cells = [];
+var tds = game.querySelectorAll('td.style3');
+for (var c = 0; c < tds.length; c++) {
+var title = tds[c].textContent || '';
+cells.push({
+el: tds[c],
+text: normalize(title + ' ' + pubId + ' ' + codes.join(' ')),
+full: hasMark(title, '全'),
+bare: hasMark(title, '裸')
+});
+}
+total += cells.length;
+sections.push({ banner: banner, game: game, pubId: pubId, cells: cells});
+
+var opt = document.createElement('option');
+opt.value = pubId;
+opt.textContent = codes.join('/') +
+(codes.indexOf(pubId) === -1? ' ' + pubId: '') +
+' (' + cells.length + ')';
+pubSel.appendChild(opt);
+}
+
+function applyFilter(updateUrl) {
+var terms = input.value.trim().split(/\s+/)
+.map(normalize).filter(function (t) { return t.length > 0;});
+var pub = pubSel.value, status = statusSel.value;
+var filtering = terms.length > 0 || pub!== '' || status!== '';
+var shown = 0;
+
+sections.forEach(function (sec) {
+var secShown = 0;
+sec.cells.forEach(function (cell) {
+var ok = (!pub || sec.pubId === pub) &&
+terms.every(function (t) { return cell.text.indexOf(t)!== -1;}) &&
+(status === '' ||
+(status === 'full' && cell.full) ||
+(status === 'both' && cell.full && cell.bare) ||
+(status === 'none' &&!cell.full &&!cell.bare));
+cell.el.style.display = ok? '': 'none';
+if (ok) { shown++; secShown++;}
+});
+// hide rows left empty, and whole sections with no match
+var rows = sec.game.rows || [];
+for (var r = 0; r < rows.length; r++) {
+if (!filtering) { rows[r].style.display = ''; continue;}
+var anyVisible = false, rowCells = rows[r].querySelectorAll('td.style3');
+for (var k = 0; k < rowCells.length; k++) {
+if (rowCells[k].style.display!== 'none') { anyVisible = true; break;}
+}
+rows[r].style.display = anyVisible? '': 'none';
+}
+sec.banner.style.display = (!filtering || secShown > 0)? '': 'none';
+sec.game.style.display = (!filtering || secShown > 0)? '': 'none';
+});
+
+countEl.textContent = filtering
+? '搵到 ' + shown + ' / ' + total + ' 隻'
+: '共 ' + total + ' 隻';
+noResultEl.style.display = (filtering && shown === 0)? 'block': 'none';
+
+if (updateUrl) {
+try {
+var params = new URLSearchParams();
+if (input.value.trim()) params.set('q', input.value.trim());
+if (pub) params.set('pub', pub);
+if (status) params.set('status', status);
+var qs = params.toString();
+history.replaceState(null, '', qs? '?' + qs: location.pathname);
+} catch (e) { /* file:// etc. — search still works */}
+}
+}
+
+function clearAll(focus) {
+input.value = ''; pubSel.value = ''; statusSel.value = '';
+applyFilter(true);
+if (focus) input.focus();
+}
+
+input.addEventListener('input', function () { applyFilter(true);});
+pubSel.addEventListener('change', function () { applyFilter(true);});
+statusSel.addEventListener('change', function () { applyFilter(true);});
+clearBtn.addEventListener('click', function () { clearAll(true);});
+input.addEventListener('keydown', function (e) {
+if (e.key === 'Escape') clearAll(false);
+});
+document.addEventListener('keydown', function (e) {
+if (e.key === '/' &&!/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+e.preventDefault(); input.focus();
+}
+});
+// publisher nav jump: clear filters first so the target section is visible
+for (var n = 0; n < navLinks.length; n++) {
+navLinks[n].addEventListener('click', function () {
+if (input.value || pubSel.value || statusSel.value) clearAll(false);
+});
+}
+
+// restore from?q= /?pub= /?status=
+try {
+var p = new URLSearchParams(location.search);
+if (p.get('q')) input.value = p.get('q');
+if (p.get('pub')) pubSel.value = p.get('pub');
+if (p.get('status')) statusSel.value = p.get('status');
+} catch (e) {}
+applyFilter(false);
+})();
+</script>
 
 </body>
 
